@@ -791,6 +791,145 @@ class TestDockerSandboxService:
         env_vars = call_args[1]['environment']
         assert 'OH_ALLOW_CORS_ORIGINS_0' not in env_vars
 
+    @patch('openhands.app_server.sandbox.docker_sandbox_service.base62.encodebytes')
+    @patch('os.urandom')
+    async def test_start_sandbox_uses_request_origin_for_cors(
+        self,
+        mock_urandom,
+        mock_encodebytes,
+        mock_sandbox_spec_service,
+        mock_httpx_client,
+        mock_docker_client,
+    ):
+        """Request origin is added to agent-server CORS allowlist.
+
+        When a sandbox is started in response to an HTTP request, the
+        request's Origin header is added to the agent-server's CORS
+        allowlist so a browser at a non-localhost origin can talk to the
+        agent-server container.
+        """
+        from openhands.app_server.utils.request_context import (
+            current_request_origin,
+        )
+
+        mock_urandom.side_effect = [b'container_id', b'session_key']
+        mock_encodebytes.side_effect = ['test_container_id', 'test_session_key']
+
+        mock_container = MagicMock()
+        mock_container.name = 'oh-test-test_container_id'
+        mock_container.status = 'running'
+        mock_container.image.tags = ['test-image:latest']
+        mock_container.attrs = {
+            'Created': '2024-01-15T10:30:00.000000000Z',
+            'Config': {
+                'Env': ['OH_SESSION_API_KEYS_0=test_session_key', 'TEST_VAR=test_value']
+            },
+            'NetworkSettings': {'Ports': {}},
+        }
+        mock_docker_client.containers.run.return_value = mock_container
+
+        service_under_test = DockerSandboxService(
+            sandbox_spec_service=mock_sandbox_spec_service,
+            container_name_prefix='oh-test-',
+            host_port=3000,
+            container_url_pattern='http://localhost:{port}',
+            mounts=[],
+            exposed_ports=[
+                ExposedPort(
+                    name=AGENT_SERVER, description='Agent server', container_port=8000
+                ),
+            ],
+            health_check_path='/health',
+            httpx_client=mock_httpx_client,
+            max_num_sandboxes=3,
+            web_url=None,
+            docker_client=mock_docker_client,
+        )
+
+        token = current_request_origin.set('http://192.168.1.50:3000')
+        try:
+            with (
+                patch.object(service_under_test, '_find_unused_port', return_value=12345),
+                patch.object(
+                    service_under_test, 'pause_old_sandboxes', return_value=[]
+                ),
+            ):
+                await service_under_test.start_sandbox()
+        finally:
+            current_request_origin.reset(token)
+
+        mock_docker_client.containers.run.assert_called_once()
+        env_vars = mock_docker_client.containers.run.call_args[1]['environment']
+        assert env_vars.get('OH_ALLOW_CORS_ORIGINS_0') == 'http://192.168.1.50:3000'
+
+    @patch('openhands.app_server.sandbox.docker_sandbox_service.base62.encodebytes')
+    @patch('os.urandom')
+    async def test_start_sandbox_request_origin_does_not_duplicate_web_url(
+        self,
+        mock_urandom,
+        mock_encodebytes,
+        mock_sandbox_spec_service,
+        mock_httpx_client,
+        mock_docker_client,
+    ):
+        """Request origin is deduplicated against configured origins.
+
+        The request origin should not be added a second time when it
+        already matches a configured ``web_url`` / ``permitted_cors_origins``
+        entry — and configured origins still take precedence in slot 0.
+        """
+        from openhands.app_server.utils.request_context import (
+            current_request_origin,
+        )
+
+        mock_urandom.side_effect = [b'container_id', b'session_key']
+        mock_encodebytes.side_effect = ['test_container_id', 'test_session_key']
+
+        mock_container = MagicMock()
+        mock_container.name = 'oh-test-test_container_id'
+        mock_container.status = 'running'
+        mock_container.image.tags = ['test-image:latest']
+        mock_container.attrs = {
+            'Created': '2024-01-15T10:30:00.000000000Z',
+            'Config': {'Env': ['OH_SESSION_API_KEYS_0=test_session_key']},
+            'NetworkSettings': {'Ports': {}},
+        }
+        mock_docker_client.containers.run.return_value = mock_container
+
+        service_under_test = DockerSandboxService(
+            sandbox_spec_service=mock_sandbox_spec_service,
+            container_name_prefix='oh-test-',
+            host_port=3000,
+            container_url_pattern='http://localhost:{port}',
+            mounts=[],
+            exposed_ports=[
+                ExposedPort(
+                    name=AGENT_SERVER, description='Agent server', container_port=8000
+                ),
+            ],
+            health_check_path='/health',
+            httpx_client=mock_httpx_client,
+            max_num_sandboxes=3,
+            web_url='http://192.168.1.50:3000',
+            docker_client=mock_docker_client,
+        )
+
+        token = current_request_origin.set('http://192.168.1.50:3000')
+        try:
+            with (
+                patch.object(service_under_test, '_find_unused_port', return_value=12345),
+                patch.object(
+                    service_under_test, 'pause_old_sandboxes', return_value=[]
+                ),
+            ):
+                await service_under_test.start_sandbox()
+        finally:
+            current_request_origin.reset(token)
+
+        env_vars = mock_docker_client.containers.run.call_args[1]['environment']
+        assert env_vars.get('OH_ALLOW_CORS_ORIGINS_0') == 'http://192.168.1.50:3000'
+        assert 'OH_ALLOW_CORS_ORIGINS_1' not in env_vars
+
     async def test_resume_sandbox_from_paused(self, service):
         """Test resuming a paused sandbox."""
         # Setup

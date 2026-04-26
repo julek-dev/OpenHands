@@ -10,6 +10,7 @@ import os
 
 import socketio
 
+from openhands.app_server.utils.request_context import RequestContextMiddleware
 from openhands.server.app import app as base_app
 from openhands.server.listen_socket import sio
 from openhands.server.middleware import (
@@ -31,5 +32,8 @@ base_app.add_middleware(
     RateLimitMiddleware,
     rate_limiter=InMemoryRateLimiter(requests=10, seconds=1),
 )
+# Publish the request origin in a contextvar so sandbox services can use it
+# to auto-configure CORS on agent-server containers for remote-browser access.
+base_app.add_middleware(RequestContextMiddleware)
 
 app = socketio.ASGIApp(sio, other_asgi_app=base_app)

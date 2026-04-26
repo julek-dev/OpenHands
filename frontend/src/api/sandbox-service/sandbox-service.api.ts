@@ -1,8 +1,28 @@
 // sandbox-service.api.ts
 // This file contains API methods for /api/v1/sandboxes endpoints.
 
+import { transformLoopbackUrl } from "#/utils/exposed-url-helper";
 import { openHands } from "../open-hands-axios";
 import type { V1SandboxInfo } from "./sandbox-service.types";
+
+/**
+ * Rewrite loopback hostnames in a sandbox's exposed URLs so the browser can
+ * reach them when the frontend is loaded from a non-loopback origin.
+ */
+function rewriteSandboxLoopbackUrls(
+  sandbox: V1SandboxInfo | null,
+): V1SandboxInfo | null {
+  if (!sandbox?.exposed_urls) return sandbox;
+  return {
+    ...sandbox,
+    exposed_urls: sandbox.exposed_urls.map((entry) => {
+      const rewritten = transformLoopbackUrl(entry.url);
+      return rewritten === entry.url
+        ? entry
+        : { ...entry, url: rewritten ?? entry.url };
+    }),
+  };
+}
 
 export class SandboxService {
   /**
@@ -47,6 +67,6 @@ export class SandboxService {
     const { data } = await openHands.get<(V1SandboxInfo | null)[]>(
       `/api/v1/sandboxes?${params.toString()}`,
     );
-    return data;
+    return data.map(rewriteSandboxLoopbackUrls);
   }
 }
