@@ -278,6 +278,48 @@ make run FRONTEND_PORT=12000 FRONTEND_HOST=0.0.0.0 BACKEND_HOST=0.0.0.0
 
 ---
 
+## Accessing OpenHands from a remote machine
+
+Out of the box, `openhands serve` (and `make run`) only works when the
+browser opens it from the same host that's running it. Two things break
+when reached from another machine on the LAN:
+
+1. Each conversation runs in its own agent-server Docker container that
+   exposes its own ports (agent server, VSCode, worker apps). The URLs
+   the backend hands the frontend in `SandboxInfo.exposed_urls` use
+   `http://localhost:{port}` by default — `localhost` resolves to the
+   user's own device, not the server, so the browser can't reach them.
+2. The agent-server inside each container only allows browser origins
+   it has been explicitly told about. A request from
+   `http://<server-ip>:3000` fails the agent-server's CORS check.
+
+Both can be fixed entirely with environment variables — no code changes
+required. Replace `<server-ip>` with the address (or hostname) you're
+using to reach the box:
+
+```bash
+OH_SANDBOX_CONTAINER_URL_PATTERN='http://<server-ip>:{port}' \
+OH_PERMITTED_CORS_ORIGINS_0='http://<server-ip>:3000' \
+openhands serve
+```
+
+What each one does:
+
+- **`OH_SANDBOX_CONTAINER_URL_PATTERN`** — template for URLs returned to
+  the frontend in `exposed_urls`. `{port}` is filled in with the host
+  port each container exposes. Default `http://localhost:{port}`.
+- **`OH_PERMITTED_CORS_ORIGINS_0`** (and `_1`, `_2`, ...) — origins
+  added to every agent-server container's `OH_ALLOW_CORS_ORIGINS_*` so
+  CORS preflights from your browser succeed. The legacy comma-
+  separated `PERMITTED_CORS_ORIGINS=http://a:3000,http://b:3000` form
+  also still works, as does setting `OH_WEB_URL=http://<server-ip>:3000`.
+
+The app server's own CORS middleware already accepts any origin in
+development mode (it logs a warning), so those two variables are all
+you need to flip to make remote access work.
+
+---
+
 ## LLM Debugging
 
 If you encounter issues with the Language Model, enable debug logging:
