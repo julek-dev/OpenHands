@@ -37,7 +37,6 @@ from openhands.app_server.services.injector import InjectorState
 from openhands.app_server.utils.docker_utils import (
     replace_localhost_hostname_for_docker,
 )
-from openhands.app_server.utils.request_context import current_request_origin
 
 _logger = logging.getLogger(__name__)
 STARTUP_GRACE_SECONDS = 15
@@ -399,20 +398,14 @@ class DockerSandboxService(SandboxService):
             f'http://host.docker.internal:{self.host_port}/api/v1/webhooks'
         )
 
-        # Set CORS origins for remote browser access. The agent-server container
-        # otherwise rejects requests from the OpenHands frontend whenever the
-        # browser opens it from anything other than localhost.
+        # Set CORS origins for remote browser access when web_url is configured.
+        # This allows the agent-server container to accept requests from the
+        # frontend when running OpenHands on a remote machine.
         # Each origin gets its own indexed env var (OH_ALLOW_CORS_ORIGINS_0, _1, etc.)
         cors_origins: list[str] = []
         if self.web_url:
             cors_origins.append(self.web_url)
         cors_origins.extend(self.permitted_cors_origins)
-        # If the sandbox is being started in response to an HTTP request from
-        # a browser at a non-localhost origin, allow that origin too. This
-        # makes `openhands serve` work over the LAN without manual config.
-        request_origin = current_request_origin.get()
-        if request_origin:
-            cors_origins.append(request_origin)
         # Deduplicate while preserving order
         seen: set[str] = set()
         for origin in cors_origins:
